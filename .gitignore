@@ -1,0 +1,22 @@
+# Database SQLite & app secret (auto-generated at runtime)
+public/storage/*.sqlite
+public/storage/*.sqlite-wal
+public/storage/*.sqlite-shm
+public/storage/.secret
+
+# Uploaded media files (keep directory & .htaccess)
+public/assets/uploads/*
+!public/assets/uploads/.htaccess
+!public/assets/uploads/.gitkeep
+
+# Internal planning / environment files
+PRD.md
+.env
+*.log
+*.bak
+
+# OS & Python artifacts
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
