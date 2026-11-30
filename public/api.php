@@ -938,8 +938,11 @@ try {
         $st->execute([$examId]);
         if ((int)$st->fetchColumn() > 0) { $pdo->rollBack(); jsonOut(['error' => 'Masih ada pengerjaan tersimpan. Selesaikan atau reset draft paket sebelum edit soal.'], 409); }
         freezeExamAttempts($pdo, $examId);
-        $up = $pdo->prepare('UPDATE questions SET question_text = ?, options_json = ?, correct_key = ?, explanation = ? WHERE id = ? AND exam_id = ?');
-        $up->execute([$qText, json_encode($cleanOpts, JSON_UNESCAPED_UNICODE), $correct, trim((string)($b['explanation'] ?? '')), $id, $examId]);
+        $qVis = array_key_exists('question_visual', $b)
+            ? sanitizeVisual((string)$b['question_visual'])
+            : (string)$old['question_visual'];
+        $up = $pdo->prepare('UPDATE questions SET question_text = ?, question_visual = ?, options_json = ?, correct_key = ?, explanation = ? WHERE id = ? AND exam_id = ?');
+        $up->execute([$qText, $qVis, json_encode($cleanOpts, JSON_UNESCAPED_UNICODE), $correct, trim((string)($b['explanation'] ?? '')), $id, $examId]);
         $pdo->commit();
         $keyNote = strtoupper((string)$old['correct_key']) === $correct ? "Kunci: {$correct}" : "Kunci: {$old['correct_key']} → {$correct}";
         logActivity($pdo, 'admin_edit_question', 'Admin', (string)($meta['class_name'] ?? ''), (string)($meta['subject'] ?? ''), (string)($meta['title'] ?? "Paket #{$examId}"), "Edit soal #{$old['number']} ({$keyNote})");
@@ -1047,6 +1050,26 @@ try {
         $pdo->prepare("DELETE FROM {$allowed[$type]} WHERE id = ?")->execute([$id]);
         logActivity($pdo, 'admin_delete', $logStudent, $logClass, $logSubj, $logTitle, $logDetail);
         jsonOut(['ok' => true]);
+    }
+
+    // 11B. ADMIN UPLOAD IMAGE
+    if ($action === 'admin_upload_image' && $method === 'POST') {
+        requireAdmin($appSecret);
+        if (empty($_FILES['image']['tmp_name'])) jsonOut(['error' => 'File gambar tidak ditemukan'], 400);
+        $f = $_FILES['image'];
+        if ($f['size'] > 3 * 1024 * 1024) jsonOut(['error' => 'Ukuran maksimal gambar 3 MB'], 400);
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = $finfo->file($f['tmp_name']);
+        $map = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/webp' => 'webp', 'image/gif' => 'gif'];
+        if (!isset($map[$mime])) jsonOut(['error' => 'Format harus PNG, JPG, WEBP, atau GIF'], 400);
+        $uploadDir = __DIR__ . '/assets/uploads';
+        if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
+        $fname = 'q_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $map[$mime];
+        if (!move_uploaded_file($f['tmp_name'], $uploadDir . '/' . $fname)) {
+            jsonOut(['error' => 'Gagal menyimpan file gambar'], 500);
+        }
+        logActivity($pdo, 'admin_upload_image', 'Admin', '', '', 'Upload Gambar Soal', 'assets/uploads/' . $fname);
+        jsonOut(['url' => 'assets/uploads/' . $fname]);
     }
 
     // 12. ADMIN TOGGLE SOUND

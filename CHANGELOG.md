@@ -9,6 +9,20 @@ Format mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/) dan
 
 ---
 
+## [v1.2.0] - 2026-11-30
+
+### Ditambahkan
+- **Endpoint Upload Gambar Soal (`admin_upload_image`)**:
+  - Admin kini dapat mengunggah gambar soal (`PNG/JPG/WEBP/GIF`, maks. 3 MB, validasi `finfo` MIME server-side) ke `assets/uploads/`, otomatis tercatat dalam `activity_logs` (`admin_upload_image`).
+- **Mode Input Soal Manual (+ Gambar / SVG) pada Tab `➕ Tambah`**:
+  - Menambahkan sub-tab **`✍️ Input Manual (+ Gambar)`** berdampingan dengan *Smart Paste* dan *Mode JSON* untuk mengetik soal satu per satu, mengunggah foto/gambar atau menempel kode `<svg>...</svg>` dengan *live preview*, memilih 2–6 pilihan jawaban (`A–F`), serta mengatur kunci & pembahasan.
+  - Mode JSON dan *live preview* kini ikut mendukung & menampilkan `question_visual`.
+- **Upload, Edit & Hapus Visual pada Editor Soal Per Biji (`admin_edit_question`, `openQuestionBankModal`)**:
+  - Admin dapat menambah, mengganti, maupun menghapus gambar/SVG pada masing-masing soal per biji secara langsung.
+
+### Diperbarui
+- **Penyeragaman Label UI `"Paket Soal"`**: Menyelaraskan seluruh label UI `"Paket"` menjadi **`"Paket Soal"`** di beranda kelas, daftar paket soal santri, halaman hasil, dan Panel Admin (`+ Paket Soal`, tab `Paket Soal`, modal editor).
+
 ## [v1.1.0] - 2026-11-30
 
 ### Ditambahkan

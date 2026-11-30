@@ -1,6 +1,6 @@
 # 🌙 HB CBT Caberawit — Aplikasi Latihan & Evaluasi Ngaji Generus
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-00843D.svg)](https://github.com/hosterbytedev/hb-cbtcaberawit/releases)
+[![Version](https://img.shields.io/badge/version-v1.2.0-00843D.svg)](https://github.com/hosterbytedev/hb-cbtcaberawit/releases)
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-777BB4.svg)](https://www.php.net/)
 [![SQLite](https://img.shields.io/badge/Database-SQLite3-003B57.svg)](https://www.sqlite.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -31,10 +31,10 @@ Aplikasi **Computer Based Test (CBT)** sederhana, ringan, responsif di HP (ala D
 ### 🛡️ Panel Admin / Guru / Pengurus (Terkunci PIN)
 - **🔴 Live Monitor:** Pantau santri yang sedang mengerjakan secara *real-time* (skor live, posisi soal, jumlah benar/salah, perangkat/IP, dengan tombol Play/Pause auto-refresh 5 detik).
 - **📊 Rekap Nilai & Snapshot Jawaban Salah:** Filter berdasarkan kelas/santri + pencarian instan + tombol **Lihat Salah & Detail** yang tersimpan permanen (*frozen snapshot*, tidak ikut berubah meski soal diedit di kemudian hari).
-- **📚 Kelola Paket & Editor Soal Per Biji:** Lihat seluruh isi soal secara compact di HP & laptop (sticky search + grid 2 kolom di desktop), tambah/edit/hapus soal per biji (2–6 opsi `A–F`), **Reset Skor per Paket** (tanpa menghapus soal), atau hapus paket.
-- **🕵️ Log Aktivitas Lengkap:** Catatan seluruh aktivitas santri maupun admin (login, gagal PIN, lihat/tambah/edit/hapus soal, buat paket, kelola siswa, reset skor, ubah suara/PIN) lengkap dengan waktu WIB, IP, dan perangkat.
+- **📚 Kelola Paket Soal & Editor Soal Per Biji:** Lihat seluruh isi soal secara compact di HP & laptop (sticky search + grid 2 kolom di desktop), tambah/edit/hapus soal per biji (2–6 opsi `A–F`, lengkap dengan **upload gambar `PNG/JPG/WEBP/GIF`** atau **ilustrasi `<svg>`**), **Reset Skor per Paket Soal** (tanpa menghapus soal), atau hapus paket soal.
+- **🕵️ Log Aktivitas Lengkap:** Catatan seluruh aktivitas santri maupun admin (login, gagal PIN, lihat/tambah/edit/hapus soal, upload gambar, buat paket soal, kelola siswa, reset skor, ubah suara/PIN) lengkap dengan waktu WIB, IP, dan perangkat.
 - **👥 Kelola Siswa:** Tambah siswa satuan atau massal (cukup *copy-paste* daftar nama per baris).
-- **➕ Tambah Soal Mudah (Smart Paste + Prompt AI 1-Klik):** Cukup tempel soal dari Word/WA/ChatGPT/Gemini dengan format teks biasa atau JSON — tersedia tombol **Copy Prompt AI** bawaan + *live preview* sebelum simpan.
+- **➕ Tambah Soal Mudah (`Smart Paste` + `Input Manual (+ Gambar)` + `Mode JSON`):** Cukup tempel soal dari Word/WA/ChatGPT/Gemini dengan format teks biasa, JSON, atau ketik manual satu per satu dilengkapi upload foto/gambar atau tempel kode `<svg>...</svg>` + *live preview* sebelum simpan.
 - **⚙️ Pengaturan:** Kontrol suara santri (default **OFF** agar kelas kondusif) & ganti PIN Admin (default: `2026`).
 
 ---
@@ -54,10 +54,10 @@ Aplikasi **Computer Based Test (CBT)** sederhana, ringan, responsif di HP (ala D
    └──► (Pengurus / Guru — Klik tombol "🛡️ Admin" di pojok kanan atas)
            1. Masukkan PIN Admin (default: 2026 — segera ganti di tab ⚙️ PIN)
            2. Tab 👥 Siswa  → Input daftar nama santri per kelas (bisa paste banyak sekaligus)
-           3. Tab ➕ Tambah → Buat paket soal baru (Smart Paste teks/WA/AI atau JSON)
+           3. Tab ➕ Tambah → Buat paket soal baru (Smart Paste teks/WA/AI, Input Manual + Gambar/SVG, atau JSON)
            4. Tab 🔴 Live   → Pantau pengerjaan santri secara real-time
            5. Tab 📊 Nilai  → Evaluasi hasil & cek soal mana yang paling sering salah
-           6. Tab 📚 Paket  → Edit soal/kunci jika ada typo, atau Reset Skor untuk ulangan baru
+           6. Tab 📚 Paket Soal → Edit soal/kunci (+ gambar) jika ada typo, atau Reset Skor untuk ulangan baru
 ```
 
 ### Tips Penggunaan di Kelas Ngaji

@@ -178,6 +178,90 @@
     return data;
   }
 
+  async function apiUploadImage(file) {
+    const fd = new FormData();
+    fd.append('image', file);
+    const headers = {};
+    if (state.adminToken) headers['X-Admin-Token'] = state.adminToken;
+    const res = await fetch(`${API}?action=admin_upload_image`, {
+      method: 'POST',
+      headers,
+      body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal mengunggah gambar');
+    return data.url;
+  }
+
+  function renderVisualField(visualVal, scopeAttr) {
+    const vis = String(visualVal || '').trim();
+    const previewHtml = vis ? renderVisual(vis) : '';
+    return `
+      <div class="qb-vis-box" ${scopeAttr}>
+        <div class="qb-vis-head">
+          <span>🖼️ Gambar / Ilustrasi SVG (Opsional)</span>
+          <div class="qb-vis-btns">
+            <label class="btn btn-blue btn-sm qb-vis-upbtn">
+              <span class="qb-vis-uplabel">📤 Upload Gambar</span>
+              <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="qb-vis-file" ${scopeAttr} hidden>
+            </label>
+            ${vis ? `<button type="button" class="btn btn-red btn-sm qb-vis-clear" ${scopeAttr}>🗑️ Hapus</button>` : ''}
+          </div>
+        </div>
+        <div class="question-bank-visual qb-vis-preview" ${previewHtml ? '' : 'style="display:none;"'}>${previewHtml}</div>
+        <textarea class="input qb-vis-input" ${scopeAttr} rows="2" placeholder="Otomatis terisi saat upload gambar, atau tempel URL gambar / kode &lt;svg&gt;...&lt;/svg&gt;...">${esc(vis)}</textarea>
+      </div>
+    `;
+  }
+
+  function bindVisualControls(rootEl, syncBefore, setValForScope, redraw) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('.qb-vis-box[data-vis-scope]').forEach(box => {
+      const scope = box.dataset.visScope;
+      const inp = box.querySelector('.qb-vis-input');
+      const prev = box.querySelector('.qb-vis-preview');
+      const clr = box.querySelector('.qb-vis-clear');
+      const fileInp = box.querySelector('.qb-vis-file');
+      const upLabel = box.querySelector('.qb-vis-uplabel');
+      if (inp) {
+        inp.oninput = () => {
+          const val = inp.value;
+          setValForScope(scope, val);
+          if (prev) {
+            const html = val.trim() ? renderVisual(val.trim()) : '';
+            prev.innerHTML = html;
+            prev.style.display = html ? '' : 'none';
+          }
+        };
+      }
+      if (clr) {
+        clr.onclick = () => {
+          if (syncBefore) syncBefore();
+          setValForScope(scope, '');
+          redraw();
+        };
+      }
+      if (fileInp) {
+        fileInp.onchange = async () => {
+          const file = fileInp.files?.[0];
+          if (!file) return;
+          if (syncBefore) syncBefore();
+          if (upLabel) upLabel.textContent = '⏳ Upload...';
+          fileInp.disabled = true;
+          try {
+            const url = await apiUploadImage(file);
+            setValForScope(scope, url);
+            redraw();
+          } catch (err) {
+            alert(err.message);
+            if (upLabel) upLabel.textContent = '📤 Upload Gambar';
+            fileInp.disabled = false;
+          }
+        };
+      }
+    });
+  }
+
   function stopTimer() {
     if (state.timerInterval) { clearInterval(state.timerInterval); state.timerInterval = null; }
     if (state.livePollInterval) { clearInterval(state.livePollInterval); state.livePollInterval = null; }
@@ -234,7 +318,7 @@
                 <h2 class="class-tile-name">${esc(cl.name)}</h2>
                 <div class="class-tile-pill" style="background:${esc(cl.theme_color)}">${esc(cl.short_label)}</div>
                 <div class="class-tile-stats">
-                  <span class="stat-chip">📚 ${cl.exam_count} Paket</span>
+                  <span class="stat-chip">📚 ${cl.exam_count} Paket Soal</span>
                   <span class="stat-chip">👦 ${cl.student_count} Siswa</span>
                 </div>
               </div>
@@ -428,7 +512,7 @@
                   </div>
                 </div>
               `;
-            }).join('') : `<div class="empty-box">${q ? `🔍 Tidak ditemukan paket untuk "${esc(state.examSearch)}"` : '📚 Belum ada paket soal di kelas ini.'}</div>`}
+            }).join('') : `<div class="empty-box">${q ? `🔍 Tidak ditemukan paket soal untuk "${esc(state.examSearch)}"` : '📚 Belum ada paket soal di kelas ini.'}</div>`}
           </div>
         `;
         area.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { playTone('tap'); state.statusFilter = b.dataset.st; draw(); });
@@ -451,7 +535,7 @@
 
           <div class="grade-progress-box">
             <div class="grade-progress-top">
-              <span>🎯 Progres ${esc(student.name)}: ${completedCount} dari ${exams.length} paket selesai</span>
+              <span>🎯 Progres ${esc(student.name)}: ${completedCount} dari ${exams.length} paket soal selesai</span>
               <span style="color:var(--duo-green-dark);">${pctDone}%</span>
             </div>
             <div class="progress-track" style="height:14px;">
@@ -502,7 +586,7 @@
           ${renderTopbar(true)}
           <main class="container ${isTk ? 'tk-mode' : ''}">
             <div class="back-row">
-              <button class="btn btn-ghost btn-sm" onclick="window.__cbt.go('#/student/${student.id}')">⬅️ Daftar Paket</button>
+              <button class="btn btn-ghost btn-sm" onclick="window.__cbt.go('#/student/${student.id}')">⬅️ Daftar Paket Soal</button>
             </div>
 
             ${draft ? `
@@ -555,7 +639,7 @@
 
               ${history.length ? `
                 <div style="margin-top:22px;padding-top:16px;border-top:2px dashed var(--border);">
-                  <div style="font-size:16px;font-weight:900;margin-bottom:8px;">📊 Riwayat Nilai ${esc(student.name)} di Paket Ini:</div>
+                  <div style="font-size:16px;font-weight:900;margin-bottom:8px;">📊 Riwayat Nilai ${esc(student.name)} di Paket Soal Ini:</div>
                   <div style="display:flex;flex-wrap:wrap;gap:8px;">
                     ${history.slice(0, 6).map((h, i) => `<span class="score-pill ${h.score >= 80 ? 'high' : ''}">#${history.length - i}: ${h.score} (${h.correct_count}/${h.total_questions})</span>`).join('')}
                   </div>
@@ -915,7 +999,7 @@
             <div class="acc-banner">
               <h4>📊 Akumulasi Ngaji ${esc(student.name)}</h4>
               <div class="acc-metrics">
-                <span>🔁 Paket ini: ${exAcc.exam_attempts || 1}x (Tertinggi: ${exAcc.exam_best_score || res.score})</span>
+                <span>🔁 Paket soal ini: ${exAcc.exam_attempts || 1}x (Tertinggi: ${exAcc.exam_best_score || res.score})</span>
                 <span>📚 Total latihan: ${stAcc.total_attempts || 1}x</span>
                 <span>⭐ Total bintang: ${stAcc.total_stars || res.stars}</span>
               </div>
@@ -923,7 +1007,7 @@
 
             <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">
               <button class="btn btn-green" onclick="window.__cbt.go('#/exam/${student.id}/${exam.id}')">🔁 Latihan Lagi</button>
-              <button class="btn btn-blue" onclick="window.__cbt.go('#/student/${student.id}')">📚 Pilih Paket Lain</button>
+              <button class="btn btn-blue" onclick="window.__cbt.go('#/student/${student.id}')">📚 Pilih Paket Soal Lain</button>
               <button class="btn btn-ghost" onclick="window.__cbt.go('#/')">🏠 Beranda</button>
             </div>
           </div>
@@ -1008,7 +1092,7 @@
               <p class="parent-subtitle">Kelompok Sendangharjo Tuban · ${students.length} siswa</p>
             </div>
             <div class="parent-intro-actions">
-              <button class="btn btn-green btn-sm parent-add" data-atab="create">＋ Paket</button>
+              <button class="btn btn-green btn-sm parent-add" data-atab="create">＋ Paket Soal</button>
               <details class="parent-tools">
                 <summary aria-label="Menu lainnya">☰</summary>
                 <div class="parent-tools-list">
@@ -1021,7 +1105,7 @@
           </div>
           <nav class="parent-main-tabs" aria-label="Bagian panel admin">
             <button class="parent-main-tab ${state.adminTab === 'attempts' ? 'active' : ''}" data-atab="attempts">Nilai <span>${attempts.length}</span></button>
-            <button class="parent-main-tab ${state.adminTab === 'exams' ? 'active' : ''}" data-atab="exams">Paket <span>${exams.length}</span></button>
+            <button class="parent-main-tab ${state.adminTab === 'exams' ? 'active' : ''}" data-atab="exams">Paket Soal <span>${exams.length}</span></button>
             <button class="parent-main-tab ${state.adminTab === 'live' ? 'active' : ''}" data-atab="live">Live <span class="parent-live-dot" aria-hidden="true"></span></button>
             <button class="parent-main-tab ${state.adminTab === 'logs' ? 'active' : ''}" data-atab="logs">Log <span>${logs.length}</span></button>
             <button class="parent-main-tab ${state.adminTab === 'students' ? 'active' : ''}" data-atab="students">Siswa <span>${students.length}</span></button>
@@ -1207,7 +1291,8 @@
             admin_add_question: '➕ Tambah Soal',
             admin_edit_question: '✏️ Edit Soal',
             admin_delete_question: '🗑️ Hapus Soal',
-            admin_create_exam: '📦 Buat Paket',
+            admin_create_exam: '📦 Buat Paket Soal',
+            admin_upload_image: '🖼️ Upload Gambar',
             admin_add_students: '👥 Tambah Siswa',
             admin_delete: '🗑️ Hapus Data',
             admin_reset: '🔄 Reset Skor',
@@ -1258,9 +1343,9 @@
                     <div class="p-card-meta"><span>📅 ${formatDateID(e.exam_date)}</span><span>📝 ${e.question_count} soal</span><span>🏷️ ${esc(e.category)}</span></div>
                     <div class="p-card-actions">
                       <button class="btn btn-green btn-sm" data-view-questions="${e.id}">📖 Lihat Soal</button>
-                      <details class="parent-card-more"><summary aria-label="Aksi paket lainnya">⋯</summary><div>
+                      <details class="parent-card-more"><summary aria-label="Aksi paket soal lainnya">⋯</summary><div>
                         <button class="btn btn-amber btn-sm" data-reset-exam="${e.id}" data-label="${esc(e.class_name + ' — ' + e.title)}" ${hasProg ? '' : 'disabled'}>🔄 Reset Skor</button>
-                        <button class="btn btn-red btn-sm" data-del-exam="${e.id}">🗑️ Hapus Paket</button>
+                        <button class="btn btn-red btn-sm" data-del-exam="${e.id}">🗑️ Hapus Paket Soal</button>
                       </div></details>
                     </div>
                   </div>
@@ -1398,10 +1483,12 @@
                 const norm = arr.map((q, idx) => ({
                   number: Number(q.number || idx + 1),
                   question_text: String(q.question_text || q.question || '').trim(),
+                  question_visual: String(q.question_visual || q.visual || '').trim(),
                   options: Array.isArray(q.options) ? q.options.map((o, oi) => ({
                     key: String(o.key || String.fromCharCode(65 + oi)).toUpperCase(),
                     text: String(o.text || '').trim(),
-                  })).filter(o => o.text) : [],
+                    visual: String(o.visual || '').trim(),
+                  })).filter(o => o.text || o.visual) : [],
                   correct_key: String(q.correct_key || q.answer || '').trim().toUpperCase(),
                   explanation: String(q.explanation || '').trim(),
                 }));
@@ -1580,7 +1667,7 @@ Ketentuan:
                 <select class="select" id="new-cls-id">${classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
               </div>
               <div class="form-group">
-                <label>Judul Paket / Tes</label>
+                <label>Judul Paket Soal / Tes</label>
                 <input class="input" id="new-title" placeholder="Contoh: Evaluasi Ngaji Pekan 1">
               </div>
             </div>
@@ -1655,6 +1742,7 @@ Ketentuan:
 
             <div class="filter-tabs" style="margin:6px 0 8px;">
               <button type="button" class="filter-pill active" id="mode-tab-text">📋 Smart Paste Teks / Hasil AI / WA</button>
+              <button type="button" class="filter-pill" id="mode-tab-manual">✍️ Input Manual (+ Gambar)</button>
               <button type="button" class="filter-pill" id="mode-tab-json">{} Mode JSON</button>
             </div>
 
@@ -1669,10 +1757,17 @@ Ketentuan:
               </div>
             </div>
 
+            <div id="pane-manual-builder" style="display:none;">
+              <div id="manual-builder-list" class="manual-q-list"></div>
+              <div style="margin:8px 0 12px;">
+                <button type="button" class="btn btn-blue btn-sm" id="btn-manual-add-q">➕ Tambah Soal Berikutnya</button>
+              </div>
+            </div>
+
             <div id="pane-raw-json" style="display:none;">
               <div class="form-group">
-                <label>Soal (JSON Array)</label>
-                <textarea class="textarea" id="new-q-json" style="min-height:140px;font-family:monospace;" placeholder='[{"number":1,"question_text":"...","options":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."}],"correct_key":"A"}]'></textarea>
+                <label>Soal (JSON Array — mendukung <code>question_visual</code> gambar/SVG)</label>
+                <textarea class="textarea" id="new-q-json" style="min-height:140px;font-family:monospace;" placeholder='[{"number":1,"question_text":"...","question_visual":"","options":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."}],"correct_key":"A"}]'></textarea>
               </div>
             </div>
 
@@ -1686,7 +1781,133 @@ Ketentuan:
           </div>
         `;
 
+        const MANUAL_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+        const blankManualQ = () => ({
+          question_text: '',
+          question_visual: '',
+          options: [
+            { key: 'A', text: '' },
+            { key: 'B', text: '' },
+            { key: 'C', text: '' },
+          ],
+          correct_key: 'A',
+          explanation: '',
+        });
         let inputMode = 'text';
+        let manualQuestions = [blankManualQ()];
+
+        const syncManualFromDom = () => {
+          const listEl = document.getElementById('manual-builder-list');
+          if (!listEl) return;
+          const cards = listEl.querySelectorAll('.manual-q-card');
+          if (!cards.length) return;
+          cards.forEach((card, qi) => {
+            const q = manualQuestions[qi];
+            if (!q) return;
+            q.question_text = card.querySelector('.manual-q-text')?.value || '';
+            q.question_visual = card.querySelector('.qb-vis-input')?.value || '';
+            q.correct_key = card.querySelector('.manual-q-key')?.value || 'A';
+            q.explanation = card.querySelector('.manual-q-exp')?.value || '';
+            card.querySelectorAll('.manual-q-opt').forEach((inp, oi) => {
+              if (q.options[oi]) q.options[oi].text = inp.value;
+            });
+          });
+        };
+
+        const renderManualBuilder = () => {
+          const listEl = document.getElementById('manual-builder-list');
+          const addQBtn = document.getElementById('btn-manual-add-q');
+          if (!listEl) return;
+          if (addQBtn) addQBtn.textContent = `➕ Tambah Soal Berikutnya (#${manualQuestions.length + 1})`;
+          listEl.innerHTML = manualQuestions.map((q, qi) => `
+            <div class="question-bank-item manual-q-card" data-manual-idx="${qi}">
+              <div class="question-bank-head">
+                <div class="qb-num-group">
+                  <span class="qb-num-pill">Soal #${qi + 1}</span>
+                </div>
+                ${manualQuestions.length > 1 ? `<button type="button" class="btn btn-red btn-sm qb-icon-act" data-manual-del-q="${qi}">🗑️ Hapus</button>` : ''}
+              </div>
+              <label class="question-bank-label">Pertanyaan
+                <textarea class="input manual-q-text" rows="2" placeholder="Tulis pertanyaan soal #${qi + 1}...">${esc(q.question_text)}</textarea>
+              </label>
+              ${renderVisualField(q.question_visual, `data-vis-scope="manual-${qi}"`)}
+              <div class="qb-form-opts">
+                ${q.options.map((o, oi) => `
+                  <div class="qb-form-opt-row">
+                    <div class="qb-form-opt-head">
+                      <strong>Pilihan ${esc(o.key)}</strong>
+                      ${q.options.length > 2 ? `<button type="button" class="qb-mini-del" data-manual-del-opt="${qi}:${oi}" title="Hapus pilihan ${esc(o.key)}">✕</button>` : ''}
+                    </div>
+                    <textarea class="input manual-q-opt" rows="1" placeholder="Isi pilihan ${esc(o.key)}...">${esc(o.text)}</textarea>
+                  </div>
+                `).join('')}
+              </div>
+              ${q.options.length < 6 ? `<button type="button" class="btn btn-ghost btn-sm qb-add-opt-btn" data-manual-add-opt="${qi}">+ Tambah Pilihan ${MANUAL_LETTERS[q.options.length]}</button>` : ''}
+              <div class="qb-form-foot">
+                <label class="question-bank-label qb-key-field">Kunci Jawaban
+                  <select class="select manual-q-key">
+                    ${q.options.map(o => `<option value="${esc(o.key)}" ${o.key === q.correct_key ? 'selected' : ''}>${esc(o.key)}</option>`).join('')}
+                  </select>
+                </label>
+                <label class="question-bank-label qb-exp-field">Pembahasan (opsional)
+                  <input type="text" class="input manual-q-exp" placeholder="Penjelasan singkat jawaban benar..." value="${esc(q.explanation)}">
+                </label>
+              </div>
+            </div>
+          `).join('');
+
+          bindVisualControls(
+            listEl,
+            syncManualFromDom,
+            (scope, val) => {
+              const idx = Number(String(scope).replace('manual-', ''));
+              if (manualQuestions[idx]) manualQuestions[idx].question_visual = val;
+            },
+            renderManualBuilder
+          );
+
+          listEl.querySelectorAll('[data-manual-del-q]').forEach(btn => {
+            btn.onclick = () => {
+              syncManualFromDom();
+              const qi = Number(btn.dataset.manualDelQ);
+              if (manualQuestions.length > 1) {
+                manualQuestions.splice(qi, 1);
+                renderManualBuilder();
+              }
+            };
+          });
+          listEl.querySelectorAll('[data-manual-add-opt]').forEach(btn => {
+            btn.onclick = () => {
+              syncManualFromDom();
+              const qi = Number(btn.dataset.manualAddOpt);
+              const q = manualQuestions[qi];
+              if (q && q.options.length < 6) {
+                q.options.push({ key: MANUAL_LETTERS[q.options.length], text: '' });
+                renderManualBuilder();
+              }
+            };
+          });
+          listEl.querySelectorAll('[data-manual-del-opt]').forEach(btn => {
+            btn.onclick = () => {
+              syncManualFromDom();
+              const [qi, oi] = btn.dataset.manualDelOpt.split(':').map(Number);
+              const q = manualQuestions[qi];
+              if (q && q.options.length > 2) {
+                q.options.splice(oi, 1);
+                q.options = q.options.map((o, idx) => ({ key: MANUAL_LETTERS[idx], text: o.text }));
+                if (!q.options.some(o => o.key === q.correct_key)) q.correct_key = q.options[0].key;
+                renderManualBuilder();
+              }
+            };
+          });
+        };
+        renderManualBuilder();
+        document.getElementById('btn-manual-add-q').onclick = () => {
+          syncManualFromDom();
+          manualQuestions.push(blankManualQ());
+          renderManualBuilder();
+        };
+
         const refreshPromptPreview = (kind = 'new') => {
           const prev = document.getElementById('ai-prompt-preview');
           if (prev) prev.value = buildPrompt(kind);
@@ -1718,21 +1939,46 @@ Ketentuan:
         };
 
         const tabText = document.getElementById('mode-tab-text');
+        const tabManual = document.getElementById('mode-tab-manual');
         const tabJson = document.getElementById('mode-tab-json');
         const paneText = document.getElementById('pane-smart-text');
+        const paneManual = document.getElementById('pane-manual-builder');
         const paneJson = document.getElementById('pane-raw-json');
-        tabText.onclick = () => {
-          inputMode = 'text';
-          tabText.classList.add('active'); tabJson.classList.remove('active');
-          paneText.style.display = 'block'; paneJson.style.display = 'none';
+        const setModeTab = (mode) => {
+          inputMode = mode;
+          tabText.classList.toggle('active', mode === 'text');
+          tabManual.classList.toggle('active', mode === 'manual');
+          tabJson.classList.toggle('active', mode === 'json');
+          paneText.style.display = mode === 'text' ? 'block' : 'none';
+          paneManual.style.display = mode === 'manual' ? 'block' : 'none';
+          paneJson.style.display = mode === 'json' ? 'block' : 'none';
         };
-        tabJson.onclick = () => {
-          inputMode = 'json';
-          tabJson.classList.add('active'); tabText.classList.remove('active');
-          paneJson.style.display = 'block'; paneText.style.display = 'none';
-        };
+        tabText.onclick = () => setModeTab('text');
+        tabManual.onclick = () => setModeTab('manual');
+        tabJson.onclick = () => setModeTab('json');
 
         const getParsedResult = () => {
+          if (inputMode === 'manual') {
+            syncManualFromDom();
+            const errs = [];
+            const norm = manualQuestions.map((q, idx) => {
+              const opts = q.options.map(o => ({ key: o.key, text: o.text.trim(), visual: '' })).filter(o => o.text);
+              const qText = q.question_text.trim();
+              const ck = String(q.correct_key || '').trim().toUpperCase();
+              if (!qText) errs.push(`Soal #${idx + 1}: teks pertanyaan kosong.`);
+              if (opts.length < 2) errs.push(`Soal #${idx + 1}: minimal 2 pilihan jawaban terisi.`);
+              if (!ck || !opts.some(o => o.key === ck)) errs.push(`Soal #${idx + 1}: kunci jawaban "${ck || '-'}" belum cocok dengan pilihan terisi.`);
+              return {
+                number: idx + 1,
+                question_text: qText,
+                question_visual: String(q.question_visual || '').trim(),
+                options: opts,
+                correct_key: ck,
+                explanation: String(q.explanation || '').trim(),
+              };
+            });
+            return { questions: norm, errors: errs, mode: 'manual' };
+          }
           if (inputMode === 'json') {
             return parseSmartQuestions(document.getElementById('new-q-json').value, '');
           }
@@ -1763,6 +2009,7 @@ Ketentuan:
                 ${res.questions.map((q, idx) => `
                   <div style="background:#fff;border:1.5px solid #D8F3DC;border-radius:10px;padding:8px 10px;font-size:12.5px;">
                     <div style="font-weight:800;margin-bottom:4px;">${idx + 1}. ${esc(q.question_text)}</div>
+                    ${q.question_visual ? `<div class="question-bank-visual">${renderVisual(q.question_visual)}</div>` : ''}
                     <div style="display:flex;flex-wrap:wrap;gap:6px;">
                       ${q.options.map(o => `<span style="padding:2px 7px;border-radius:8px;font-weight:800;${o.key === q.correct_key ? 'background:#DCFCE7;color:#166534;border:1px solid #86EFAC;' : 'background:#F1F5F9;color:#475569;'}">${esc(o.key)}. ${esc(o.text)}</span>`).join('')}
                     </div>
@@ -1781,6 +2028,8 @@ Ketentuan:
           document.getElementById('new-q-smart').value = '';
           document.getElementById('new-q-keys').value = '';
           document.getElementById('new-q-json').value = '';
+          manualQuestions = [blankManualQ()];
+          renderManualBuilder();
           document.getElementById('q-preview-box').innerHTML = '';
         };
 
@@ -1806,7 +2055,7 @@ Ketentuan:
               default_mode: document.getElementById('new-mode').value,
               questions: res.questions,
             }, true);
-            alert(`Berhasil! Paket "${title}" (${res.questions.length} soal) tersimpan.`);
+            alert(`Berhasil! Paket Soal "${title}" (${res.questions.length} soal) tersimpan.`);
             state.adminTab = 'exams';
             renderAdminDashboard();
           } catch (e) { alert('Gagal: ' + e.message); }
@@ -1835,7 +2084,7 @@ Ketentuan:
                 <li>Pilih <strong>Kelas Caberawit</strong>, ketik <strong>Materi / Mapel</strong> (misal: <em>Akhlak &amp; Adab</em>), lalu atur jumlah soal &amp; pilihan.</li>
                 <li>Klik tombol <strong>📋 Copy Prompt AI (Buat Soal Baru)</strong>.</li>
                 <li>Buka <strong>ChatGPT / Gemini</strong> → <em>Paste</em> → kirim.</li>
-                <li>Copy jawaban AI → kembali ke tab <strong>➕ Tambah</strong> → isi <strong>Judul Paket</strong> → paste di kotak <strong>Smart Paste</strong>.</li>
+                <li>Copy jawaban AI → kembali ke tab <strong>➕ Tambah</strong> → isi <strong>Judul Paket Soal</strong> → paste di kotak <strong>Smart Paste</strong>.</li>
                 <li>Klik <strong>👁️ Cek &amp; Preview Soal</strong> (pastikan hijau semua) → klik <strong>💾 Simpan Paket Soal</strong>.</li>
               </ol>
             </div>
@@ -1850,9 +2099,9 @@ Ketentuan:
             </div>
 
             <div class="guide-card">
-              <h4>💬 Cara 3 — Copy-Paste Soal Biasa dari WhatsApp / Word</h4>
+              <h4>💬 Cara 3 — Paste Soal WA atau Input Manual (+ Gambar/SVG)</h4>
               <ol>
-                <li>Paste langsung teks soal dari WA (tanpa perlu ubah ke JSON) ke kotak <strong>Smart Paste</strong>:
+                <li>Paste langsung teks soal dari WA ke kotak <strong>Smart Paste</strong>, atau pilih <strong>✍️ Input Manual (+ Gambar)</strong> untuk mengetik soal satu per satu dan mengunggah foto/SVG ilustrasi:
                   <div class="guide-code">1. Apabila bertemu saudara supaya ...
 a. menyapa dan mengucapkan salam
 b. pura-pura tidak melihat
@@ -1870,7 +2119,7 @@ c. buang muka</div>
               <ul>
                 <li><strong>🔴 Live:</strong> pantau siswa yang sedang mengerjakan secara real-time (auto-refresh 5 detik + <strong>SKOR LIVE</strong>). Bisa klik <em>Pause</em> untuk hemat kuota.</li>
                 <li><strong>📊 Nilai:</strong> lihat riwayat nilai &amp; klik <strong>👁️ Lihat Salah &amp; Detail</strong> untuk mengetahui nomor mana saja yang masih salah dijawab siswa.</li>
-                <li><strong>📚 Paket:</strong> klik <strong>🔄 Reset Skor</strong> untuk mengosongkan nilai lama tanpa menghapus soalnya, atau <strong>🗑️ Hapus Paket</strong>.</li>
+                <li><strong>📚 Paket Soal:</strong> klik <strong>📖 Lihat Soal</strong> untuk kelola/tambah/edit soal (+ gambar), <strong>🔄 Reset Skor</strong>, atau <strong>🗑️ Hapus Paket Soal</strong>.</li>
                 <li><strong>👥 Siswa:</strong> tambah banyak nama siswa sekaligus per kelas (paste 1 nama per baris).</li>
                 <li><strong>⚙️ PIN:</strong> aktifkan/matikan <strong>Suara Siswa</strong> (default NONAKTIF agar suasana mengaji tenang) &amp; ganti PIN Admin.</li>
               </ul>
@@ -1944,6 +2193,7 @@ c. buang muka</div>
         { key: 'D', text: '' },
       ];
       let draftNewText = '';
+      let draftNewVisual = '';
       let draftNewKey = 'A';
       let draftNewExp = '';
 
@@ -1967,6 +2217,7 @@ c. buang muka</div>
 
       let editOptsBuffer = [];
       let editTextBuffer = '';
+      let editVisualBuffer = '';
       let editKeyBuffer = 'A';
       let editExpBuffer = '';
 
@@ -1974,6 +2225,7 @@ c. buang muka</div>
         addingNew = false;
         editingId = Number(q.id);
         editTextBuffer = q.question_text || '';
+        editVisualBuffer = q.question_visual || '';
         editKeyBuffer = q.correct_key || 'A';
         editExpBuffer = q.explanation || '';
         editOptsBuffer = (q.options || []).map(o => ({ key: o.key, text: o.text || '', visual: o.visual || '' }));
@@ -2015,7 +2267,7 @@ c. buang muka</div>
                   </div>
                   <button type="button" class="btn btn-green btn-sm qb-add-btn" id="qb-btn-add">${addingNew ? '✕ Tutup Form' : '➕ Tambah Soal'}</button>
                 </div>
-                ${Number(data.exam.draft_count || 0) > 0 ? `<div class="qb-draft-warn">⚠️ Ada ${data.exam.draft_count} pengerjaan aktif/dijeda pada paket ini. Selesaikan atau reset draft dulu sebelum tambah/edit/hapus soal.</div>` : ''}
+                ${Number(data.exam.draft_count || 0) > 0 ? `<div class="qb-draft-warn">⚠️ Ada ${data.exam.draft_count} pengerjaan aktif/dijeda pada paket soal ini. Selesaikan atau reset draft dulu sebelum tambah/edit/hapus soal.</div>` : ''}
               </div>
 
               ${addingNew ? `
@@ -2025,6 +2277,7 @@ c. buang muka</div>
                     <span class="qb-badge-new">Soal per biji</span>
                   </div>
                   <label class="question-bank-label">Pertanyaan<textarea class="input" id="qb-new-text" rows="2" placeholder="Tulis pertanyaan soal...">${esc(draftNewText)}</textarea></label>
+                  ${renderVisualField(draftNewVisual, 'data-vis-scope="qb-new"')}
                   ${renderOptionInputs(draftNewOpts, true)}
                   <div class="qb-form-foot">
                     <label class="question-bank-label qb-key-field">Kunci Jawaban
@@ -2049,7 +2302,7 @@ c. buang muka</div>
                     ${editingId === Number(q.id) ? `
                       <div class="question-bank-head"><strong>✏️ Edit Soal #${q.number}</strong><span class="qb-badge-edit">Mode Edit</span></div>
                       <label class="question-bank-label">Pertanyaan<textarea class="input question-bank-text" rows="2">${esc(editTextBuffer)}</textarea></label>
-                      ${q.question_visual ? `<div class="question-bank-visual">${renderVisual(q.question_visual)}</div>` : ''}
+                      ${renderVisualField(editVisualBuffer, 'data-vis-scope="qb-edit"')}
                       ${renderOptionInputs(editOptsBuffer, false)}
                       <div class="qb-form-foot">
                         <label class="question-bank-label qb-key-field">Kunci Jawaban
@@ -2082,7 +2335,7 @@ c. buang muka</div>
                       ${q.explanation ? `<div class="question-bank-explanation">💡 ${formatRichText(q.explanation)}</div>` : ''}
                     `}
                   </section>
-                `).join('') : `<div class="empty-box">${sq ? 'Tidak ada soal yang cocok dengan pencarian.' : 'Paket belum memiliki soal. Klik ➕ Tambah Soal di atas.'}</div>`}
+                `).join('') : `<div class="empty-box">${sq ? 'Tidak ada soal yang cocok dengan pencarian.' : 'Paket soal belum memiliki soal. Klik ➕ Tambah Soal di atas.'}</div>`}
               </div>
             </div>
           </div>`;
@@ -2114,12 +2367,19 @@ c. buang muka</div>
         if (addingNew) {
           const syncNewDraft = () => {
             draftNewText = document.getElementById('qb-new-text')?.value || '';
+            draftNewVisual = modalRoot.querySelector('.qb-vis-input[data-vis-scope="qb-new"]')?.value || '';
             draftNewKey = document.getElementById('qb-new-correct')?.value || 'A';
             draftNewExp = document.getElementById('qb-new-exp')?.value || '';
             modalRoot.querySelectorAll('.qb-new-opt').forEach((el, idx) => {
               if (draftNewOpts[idx]) draftNewOpts[idx].text = el.value;
             });
           };
+          bindVisualControls(
+            modalRoot.querySelector('.qb-new-card'),
+            syncNewDraft,
+            (_, val) => { draftNewVisual = val; },
+            draw
+          );
           const addOptBtn = document.getElementById('qb-new-add-opt');
           if (addOptBtn) {
             addOptBtn.onclick = () => {
@@ -2154,12 +2414,14 @@ c. buang muka</div>
               const res = await apiPost('admin_add_question', {
                 exam_id: examId,
                 question_text: draftNewText.trim(),
+                question_visual: draftNewVisual.trim(),
                 options: cleanOpts,
                 correct_key: draftNewKey,
                 explanation: draftNewExp.trim(),
               }, true);
               hasMutated = true;
               draftNewText = '';
+              draftNewVisual = '';
               draftNewExp = '';
               draftNewKey = 'A';
               draftNewOpts = [
@@ -2198,12 +2460,19 @@ c. buang muka</div>
             const box = modalRoot.querySelector(`[data-question-id="${editingId}"]`);
             if (!box) return;
             editTextBuffer = box.querySelector('.question-bank-text')?.value || '';
+            editVisualBuffer = box.querySelector('.qb-vis-input[data-vis-scope="qb-edit"]')?.value || '';
             editKeyBuffer = box.querySelector('.question-bank-correct')?.value || 'A';
             editExpBuffer = box.querySelector('.question-bank-explanation')?.value || '';
             box.querySelectorAll('.question-bank-option').forEach((el, idx) => {
               if (editOptsBuffer[idx]) editOptsBuffer[idx].text = el.value;
             });
           };
+          bindVisualControls(
+            modalRoot.querySelector(`[data-question-id="${editingId}"]`),
+            syncEditDraft,
+            (_, val) => { editVisualBuffer = val; },
+            draw
+          );
           const addEditOpt = modalRoot.querySelector('[data-edit-add-opt]');
           if (addEditOpt) {
             addEditOpt.onclick = () => {
@@ -2243,6 +2512,7 @@ c. buang muka</div>
                 exam_id: examId,
                 id,
                 question_text: box.querySelector('.question-bank-text').value.trim(),
+                question_visual: (box.querySelector('.qb-vis-input[data-vis-scope="qb-edit"]')?.value || '').trim(),
                 options,
                 correct_key: box.querySelector('.question-bank-correct').value,
                 explanation: box.querySelector('.question-bank-explanation').value.trim(),
@@ -2263,7 +2533,7 @@ c. buang muka</div>
           btn.onclick = async () => {
             const id = Number(btn.dataset.deleteQuestion);
             const qNum = btn.dataset.qNum || '';
-            if (!confirm(`Hapus Soal #${qNum} dari paket ini?\nNomor soal lainnya akan otomatis diurutkan ulang.`)) return;
+            if (!confirm(`Hapus Soal #${qNum} dari paket soal ini?\nNomor soal lainnya akan otomatis diurutkan ulang.`)) return;
             btn.disabled = true;
             try {
               await apiPost('admin_delete_question', { exam_id: examId, id }, true);
