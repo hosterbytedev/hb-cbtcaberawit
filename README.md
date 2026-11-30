@@ -1,6 +1,6 @@
 # 🌙 HB CBT Caberawit — Aplikasi Latihan & Evaluasi Ngaji Generus
 
-[![Version](https://img.shields.io/badge/version-v1.0.0-00843D.svg)](https://github.com/hosterbytedev/hb-cbtcaberawit/releases)
+[![Version](https://img.shields.io/badge/version-v1.1.0-00843D.svg)](https://github.com/hosterbytedev/hb-cbtcaberawit/releases)
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-777BB4.svg)](https://www.php.net/)
 [![SQLite](https://img.shields.io/badge/Database-SQLite3-003B57.svg)](https://www.sqlite.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -31,8 +31,8 @@ Aplikasi **Computer Based Test (CBT)** sederhana, ringan, responsif di HP (ala D
 ### 🛡️ Panel Admin / Guru / Pengurus (Terkunci PIN)
 - **🔴 Live Monitor:** Pantau santri yang sedang mengerjakan secara *real-time* (skor live, posisi soal, jumlah benar/salah, perangkat/IP, dengan tombol Play/Pause auto-refresh 5 detik).
 - **📊 Rekap Nilai & Snapshot Jawaban Salah:** Filter berdasarkan kelas/santri + pencarian instan + tombol **Lihat Salah & Detail** yang tersimpan permanen (*frozen snapshot*, tidak ikut berubah meski soal diedit di kemudian hari).
-- **🕵️ Log Aktivitas:** Catatan pembukaan profil, mulai/lanjut/selesai soal lengkap dengan waktu WIB, IP, dan perangkat.
-- **📚 Kelola Paket & Editor Soal:** Lihat seluruh isi soal + kunci, edit teks soal/pilihan/kunci/pembahasan langsung dari browser, **Reset Skor per Paket** (tanpa menghapus soal), atau hapus paket.
+- **📚 Kelola Paket & Editor Soal Per Biji:** Lihat seluruh isi soal secara compact di HP & laptop (sticky search + grid 2 kolom di desktop), tambah/edit/hapus soal per biji (2–6 opsi `A–F`), **Reset Skor per Paket** (tanpa menghapus soal), atau hapus paket.
+- **🕵️ Log Aktivitas Lengkap:** Catatan seluruh aktivitas santri maupun admin (login, gagal PIN, lihat/tambah/edit/hapus soal, buat paket, kelola siswa, reset skor, ubah suara/PIN) lengkap dengan waktu WIB, IP, dan perangkat.
 - **👥 Kelola Siswa:** Tambah siswa satuan atau massal (cukup *copy-paste* daftar nama per baris).
 - **➕ Tambah Soal Mudah (Smart Paste + Prompt AI 1-Klik):** Cukup tempel soal dari Word/WA/ChatGPT/Gemini dengan format teks biasa atau JSON — tersedia tombol **Copy Prompt AI** bawaan + *live preview* sebelum simpan.
 - **⚙️ Pengaturan:** Kontrol suara santri (default **OFF** agar kelas kondusif) & ganti PIN Admin (default: `2026`).

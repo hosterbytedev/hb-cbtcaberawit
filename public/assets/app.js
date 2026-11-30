@@ -1195,7 +1195,25 @@
         }
 
         if (state.adminTab === 'logs') {
-          const evMeta = { open_student: '👤 Buka Daftar', new_student: '🆕 Siswa Baru', start_exam: '▶️ Mulai', resume_exam: '⏯️ Lanjut', finish_exam: '🏁 Selesai', admin_reset: '🔄 Reset', admin_setting: '⚙️ Setting' };
+          const evMeta = {
+            open_student: '👤 Buka Daftar',
+            new_student: '🆕 Siswa Baru',
+            start_exam: '▶️ Mulai',
+            resume_exam: '⏯️ Lanjut',
+            finish_exam: '🏁 Selesai',
+            admin_login: '🔓 Login Admin',
+            admin_login_fail: '🚫 Gagal Login PIN',
+            admin_view_questions: '👁️ Lihat Soal',
+            admin_add_question: '➕ Tambah Soal',
+            admin_edit_question: '✏️ Edit Soal',
+            admin_delete_question: '🗑️ Hapus Soal',
+            admin_create_exam: '📦 Buat Paket',
+            admin_add_students: '👥 Tambah Siswa',
+            admin_delete: '🗑️ Hapus Data',
+            admin_reset: '🔄 Reset Skor',
+            admin_setting: '🔊 Ubah Suara',
+            admin_change_pin: '🔑 Ganti PIN',
+          };
           let list = q ? logs.filter(l => `${l.student_name} ${l.class_name} ${l.subject} ${l.exam_title} ${l.detail} ${l.ip_address} ${l.device_info}`.toLowerCase().includes(q)) : logs;
           body.innerHTML = `
             <div class="p-list">
@@ -1908,68 +1926,356 @@ c. buang muka</div>
 
 
   async function openQuestionBankModal(examId) {
-    const close = () => { modalRoot.innerHTML = ''; };
+    let hasMutated = false;
+    const close = () => {
+      modalRoot.innerHTML = '';
+      if (hasMutated && state.adminToken) renderAdminDashboard();
+    };
     modalRoot.innerHTML = `<div class="modal-backdrop" id="question-bank-backdrop"><div class="modal-box modal-wide"><div class="loading-screen"><div class="spinner"></div><p>Memuat soal...</p></div></div></div>`;
     try {
       const data = await apiGet('admin_exam_questions', { exam_id: examId }, true);
       let editingId = 0;
+      let addingNew = false;
+      let searchQuery = '';
+      let draftNewOpts = [
+        { key: 'A', text: '' },
+        { key: 'B', text: '' },
+        { key: 'C', text: '' },
+        { key: 'D', text: '' },
+      ];
+      let draftNewText = '';
+      let draftNewKey = 'A';
+      let draftNewExp = '';
+
+      const OPT_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+      const renderOptionInputs = (opts, isNew = false) => `
+        <div class="qb-form-opts">
+          ${opts.map((o, idx) => `
+            <div class="qb-form-opt-row">
+              <div class="qb-form-opt-head">
+                <strong>Pilihan ${esc(o.key)}</strong>
+                ${opts.length > 2 ? `<button type="button" class="qb-mini-del" ${isNew ? `data-new-del-opt="${idx}"` : `data-edit-del-opt="${idx}"`} title="Hapus pilihan ${esc(o.key)}">✕</button>` : ''}
+              </div>
+              <textarea class="input ${isNew ? 'qb-new-opt' : 'question-bank-option'}" data-option-key="${esc(o.key)}" rows="1" placeholder="Isi pilihan ${esc(o.key)}...">${esc(o.text || '')}</textarea>
+              ${o.visual ? `<span class="question-bank-visual">${renderVisual(o.visual)}</span>` : ''}
+            </div>
+          `).join('')}
+        </div>
+        ${opts.length < 6 ? `<button type="button" class="btn btn-ghost btn-sm qb-add-opt-btn" ${isNew ? 'id="qb-new-add-opt"' : 'data-edit-add-opt'}>+ Tambah Pilihan ${OPT_LETTERS[opts.length]}</button>` : ''}
+      `;
+
+      let editOptsBuffer = [];
+      let editTextBuffer = '';
+      let editKeyBuffer = 'A';
+      let editExpBuffer = '';
+
+      const startEdit = (q) => {
+        addingNew = false;
+        editingId = Number(q.id);
+        editTextBuffer = q.question_text || '';
+        editKeyBuffer = q.correct_key || 'A';
+        editExpBuffer = q.explanation || '';
+        editOptsBuffer = (q.options || []).map(o => ({ key: o.key, text: o.text || '', visual: o.visual || '' }));
+      };
+
+      const reloadQuestions = async () => {
+        const fresh = await apiGet('admin_exam_questions', { exam_id: examId, silent: 1 }, true);
+        data.exam = fresh.exam;
+        data.questions = fresh.questions;
+      };
+
       const draw = () => {
+        const sq = searchQuery.trim().toLowerCase();
+        const visibleQs = sq
+          ? data.questions.filter(q =>
+              String(q.number) === sq ||
+              `soal ${q.number}`.includes(sq) ||
+              (q.question_text || '').toLowerCase().includes(sq) ||
+              (q.explanation || '').toLowerCase().includes(sq) ||
+              (q.options || []).some(o => (o.text || '').toLowerCase().includes(sq))
+            )
+          : data.questions;
+        const metaSub = data.exam.class_name ? `${esc(data.exam.class_name)} · ` : '';
+
         modalRoot.innerHTML = `
           <div class="modal-backdrop" id="question-bank-backdrop">
             <div class="modal-box modal-wide question-bank-modal">
-              <div class="modal-header"><h3>📚 Soal — ${esc(data.exam.subject)} · ${esc(data.exam.title)}</h3><button class="icon-btn" id="question-bank-close">✕</button></div>
-              <p class="question-bank-count">${data.questions.length} soal · Pilihan berkunci ditandai hijau</p>
+              <div class="qb-sticky-top">
+                <div class="modal-header qb-header">
+                  <div class="qb-title-wrap">
+                    <h3>📚 ${esc(data.exam.subject)} — ${esc(data.exam.title)}</h3>
+                    <div class="question-bank-count">${metaSub}${data.questions.length} soal${sq ? ` (tampil ${visibleQs.length})` : ''} · Kunci ditandai hijau</div>
+                  </div>
+                  <button class="icon-btn" id="question-bank-close" aria-label="Tutup">✕</button>
+                </div>
+                <div class="qb-toolbar">
+                  <div class="qb-search-wrap">
+                    <input type="search" id="qb-search-input" class="input qb-search" placeholder="🔍 Cari nomor atau kata soal..." value="${esc(searchQuery)}" autocomplete="off">
+                  </div>
+                  <button type="button" class="btn btn-green btn-sm qb-add-btn" id="qb-btn-add">${addingNew ? '✕ Tutup Form' : '➕ Tambah Soal'}</button>
+                </div>
+                ${Number(data.exam.draft_count || 0) > 0 ? `<div class="qb-draft-warn">⚠️ Ada ${data.exam.draft_count} pengerjaan aktif/dijeda pada paket ini. Selesaikan atau reset draft dulu sebelum tambah/edit/hapus soal.</div>` : ''}
+              </div>
+
+              ${addingNew ? `
+                <section class="question-bank-item qb-new-card">
+                  <div class="question-bank-head">
+                    <strong>➕ Tambah Soal Baru (#${data.questions.length + 1})</strong>
+                    <span class="qb-badge-new">Soal per biji</span>
+                  </div>
+                  <label class="question-bank-label">Pertanyaan<textarea class="input" id="qb-new-text" rows="2" placeholder="Tulis pertanyaan soal...">${esc(draftNewText)}</textarea></label>
+                  ${renderOptionInputs(draftNewOpts, true)}
+                  <div class="qb-form-foot">
+                    <label class="question-bank-label qb-key-field">Kunci Jawaban
+                      <select class="select" id="qb-new-correct">
+                        ${draftNewOpts.map(o => `<option value="${esc(o.key)}" ${o.key === draftNewKey ? 'selected' : ''}>${esc(o.key)}</option>`).join('')}
+                      </select>
+                    </label>
+                    <label class="question-bank-label qb-exp-field">Pembahasan (opsional)
+                      <input type="text" class="input" id="qb-new-exp" placeholder="Penjelasan singkat jawaban benar..." value="${esc(draftNewExp)}">
+                    </label>
+                  </div>
+                  <div class="question-bank-actions">
+                    <button type="button" class="btn btn-green btn-sm" id="qb-save-new">💾 Simpan Soal Baru</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="qb-cancel-new">Batal</button>
+                  </div>
+                </section>
+              ` : ''}
+
               <div class="question-bank-list">
-                ${data.questions.length ? data.questions.map(q => `
-                  <section class="question-bank-item" data-question-id="${q.id}">
+                ${visibleQs.length ? visibleQs.map(q => `
+                  <section class="question-bank-item ${editingId === Number(q.id) ? 'is-editing' : ''}" data-question-id="${q.id}">
                     ${editingId === Number(q.id) ? `
-                      <div class="question-bank-head"><strong>Soal ${q.number}</strong><span class="question-bank-key">Edit soal</span></div>
-                      <label class="question-bank-label">Pertanyaan<textarea class="input question-bank-text" rows="3">${esc(q.question_text)}</textarea></label>
+                      <div class="question-bank-head"><strong>✏️ Edit Soal #${q.number}</strong><span class="qb-badge-edit">Mode Edit</span></div>
+                      <label class="question-bank-label">Pertanyaan<textarea class="input question-bank-text" rows="2">${esc(editTextBuffer)}</textarea></label>
                       ${q.question_visual ? `<div class="question-bank-visual">${renderVisual(q.question_visual)}</div>` : ''}
-                      ${(q.options || []).map(o => `
-                        <label class="question-bank-label">Pilihan ${esc(o.key)}<textarea class="input question-bank-option" data-option-key="${esc(o.key)}" rows="2">${esc(o.text || '')}</textarea>${o.visual ? `<span class="question-bank-visual">${renderVisual(o.visual)}</span>` : ''}</label>
-                      `).join('')}
-                      <label class="question-bank-label">Kunci jawaban<select class="select question-bank-correct">${(q.options || []).map(o => `<option value="${esc(o.key)}" ${o.key === q.correct_key ? 'selected' : ''}>${esc(o.key)}</option>`).join('')}</select></label>
-                      <label class="question-bank-label">Pembahasan<textarea class="input question-bank-explanation" rows="2">${esc(q.explanation || '')}</textarea></label>
-                      <div class="question-bank-actions"><button class="btn btn-green btn-sm" data-save-question="${q.id}">💾 Simpan</button><button class="btn btn-ghost btn-sm" data-cancel-question>Batal</button></div>
+                      ${renderOptionInputs(editOptsBuffer, false)}
+                      <div class="qb-form-foot">
+                        <label class="question-bank-label qb-key-field">Kunci Jawaban
+                          <select class="select question-bank-correct">
+                            ${editOptsBuffer.map(o => `<option value="${esc(o.key)}" ${o.key === editKeyBuffer ? 'selected' : ''}>${esc(o.key)}</option>`).join('')}
+                          </select>
+                        </label>
+                        <label class="question-bank-label qb-exp-field">Pembahasan
+                          <input type="text" class="input question-bank-explanation" value="${esc(editExpBuffer)}">
+                        </label>
+                      </div>
+                      <div class="question-bank-actions">
+                        <button type="button" class="btn btn-green btn-sm" data-save-question="${q.id}">💾 Simpan Perubahan</button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-cancel-question>Batal</button>
+                      </div>
                     ` : `
-                      <div class="question-bank-head"><strong>Soal ${q.number}</strong><button class="btn btn-ghost btn-sm" data-edit-question="${q.id}">✏️ Edit</button></div>
+                      <div class="question-bank-head">
+                        <div class="qb-num-group">
+                          <span class="qb-num-pill">#${q.number}</span>
+                          <span class="qb-key-pill">Kunci: ${esc(q.correct_key)}</span>
+                        </div>
+                        <div class="qb-item-btns">
+                          <button type="button" class="btn btn-ghost btn-sm qb-icon-act" data-edit-question="${q.id}" title="Edit soal">✏️ Edit</button>
+                          <button type="button" class="btn btn-red btn-sm qb-icon-act" data-delete-question="${q.id}" data-q-num="${q.number}" title="Hapus soal">🗑️</button>
+                        </div>
+                      </div>
                       <div class="question-bank-title">${formatRichText(q.question_text)}</div>
                       ${q.question_visual ? `<div class="question-bank-visual">${renderVisual(q.question_visual)}</div>` : ''}
-                      <div class="question-bank-options">${(q.options || []).map(o => `<div class="question-bank-answer ${o.key === q.correct_key ? 'is-key' : ''}"><strong>${esc(o.key)}.</strong><div>${formatRichText(o.text || '')}${o.visual ? `<div class="question-bank-visual">${renderVisual(o.visual)}</div>` : ''}</div>${o.key === q.correct_key ? '<span>✓ Kunci</span>' : ''}</div>`).join('')}</div>
+                      <div class="question-bank-options">${(q.options || []).map(o => `<div class="question-bank-answer ${o.key === q.correct_key ? 'is-key' : ''}"><strong>${esc(o.key)}.</strong><div>${formatRichText(o.text || '')}${o.visual ? `<div class="question-bank-visual">${renderVisual(o.visual)}</div>` : ''}</div>${o.key === q.correct_key ? '<span>✓</span>' : ''}</div>`).join('')}</div>
                       ${q.explanation ? `<div class="question-bank-explanation">💡 ${formatRichText(q.explanation)}</div>` : ''}
                     `}
                   </section>
-                `).join('') : '<div class="empty-box">Paket belum memiliki soal.</div>'}
+                `).join('') : `<div class="empty-box">${sq ? 'Tidak ada soal yang cocok dengan pencarian.' : 'Paket belum memiliki soal. Klik ➕ Tambah Soal di atas.'}</div>`}
               </div>
             </div>
           </div>`;
+
         document.getElementById('question-bank-close').onclick = close;
         document.getElementById('question-bank-backdrop').onclick = e => { if (e.target.id === 'question-bank-backdrop') close(); };
-        modalRoot.querySelectorAll('[data-edit-question]').forEach(btn => btn.onclick = () => { editingId = Number(btn.dataset.editQuestion); draw(); modalRoot.querySelector(`[data-question-id="${editingId}"]`)?.scrollIntoView({ block: 'nearest' }); });
-        modalRoot.querySelectorAll('[data-cancel-question]').forEach(btn => btn.onclick = () => { editingId = 0; draw(); });
-        modalRoot.querySelectorAll('[data-save-question]').forEach(btn => btn.onclick = async () => {
-          const id = Number(btn.dataset.saveQuestion);
-          const q = data.questions.find(item => Number(item.id) === id);
-          const box = btn.closest('.question-bank-item');
-          const options = (q.options || []).map(o => ({
-            key: o.key,
-            text: box.querySelector(`[data-option-key="${o.key}"]`).value.trim(),
-            visual: o.visual || '',
-          }));
-          btn.disabled = true;
-          try {
-            await apiPost('admin_edit_question', {
-              exam_id: examId, id, question_text: box.querySelector('.question-bank-text').value.trim(),
-              options, correct_key: box.querySelector('.question-bank-correct').value,
-              explanation: box.querySelector('.question-bank-explanation').value.trim(),
-            }, true);
-            const fresh = await apiGet('admin_exam_questions', { exam_id: examId }, true);
-            data.questions = fresh.questions;
-            editingId = 0;
+
+        const searchEl = document.getElementById('qb-search-input');
+        if (searchEl) {
+          searchEl.oninput = () => {
+            searchQuery = searchEl.value;
+            const pos = searchEl.selectionStart;
             draw();
-            modalRoot.querySelector(`[data-question-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
-          } catch (e) { alert(e.message); btn.disabled = false; }
+            const again = document.getElementById('qb-search-input');
+            if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (_) {} }
+          };
+        }
+
+        const btnAdd = document.getElementById('qb-btn-add');
+        if (btnAdd) {
+          btnAdd.onclick = () => {
+            addingNew = !addingNew;
+            if (addingNew) editingId = 0;
+            draw();
+            if (addingNew) document.getElementById('qb-new-text')?.focus();
+          };
+        }
+
+        if (addingNew) {
+          const syncNewDraft = () => {
+            draftNewText = document.getElementById('qb-new-text')?.value || '';
+            draftNewKey = document.getElementById('qb-new-correct')?.value || 'A';
+            draftNewExp = document.getElementById('qb-new-exp')?.value || '';
+            modalRoot.querySelectorAll('.qb-new-opt').forEach((el, idx) => {
+              if (draftNewOpts[idx]) draftNewOpts[idx].text = el.value;
+            });
+          };
+          const addOptBtn = document.getElementById('qb-new-add-opt');
+          if (addOptBtn) {
+            addOptBtn.onclick = () => {
+              syncNewDraft();
+              if (draftNewOpts.length < 6) {
+                draftNewOpts.push({ key: OPT_LETTERS[draftNewOpts.length], text: '' });
+                draw();
+              }
+            };
+          }
+          modalRoot.querySelectorAll('[data-new-del-opt]').forEach(b => {
+            b.onclick = () => {
+              syncNewDraft();
+              const idx = Number(b.dataset.newDelOpt);
+              if (draftNewOpts.length > 2) {
+                draftNewOpts.splice(idx, 1);
+                draftNewOpts = draftNewOpts.map((o, i) => ({ key: OPT_LETTERS[i], text: o.text }));
+                if (!draftNewOpts.some(o => o.key === draftNewKey)) draftNewKey = draftNewOpts[0].key;
+                draw();
+              }
+            };
+          });
+          document.getElementById('qb-cancel-new').onclick = () => { addingNew = false; draw(); };
+          document.getElementById('qb-save-new').onclick = async (e) => {
+            syncNewDraft();
+            const btn = e.currentTarget;
+            const cleanOpts = draftNewOpts.map(o => ({ key: o.key, text: o.text.trim(), visual: '' }));
+            if (!draftNewText.trim()) return alert('Pertanyaan wajib diisi.');
+            if (cleanOpts.some(o => !o.text)) return alert('Semua pilihan jawaban wajib diisi.');
+            btn.disabled = true;
+            try {
+              const res = await apiPost('admin_add_question', {
+                exam_id: examId,
+                question_text: draftNewText.trim(),
+                options: cleanOpts,
+                correct_key: draftNewKey,
+                explanation: draftNewExp.trim(),
+              }, true);
+              hasMutated = true;
+              draftNewText = '';
+              draftNewExp = '';
+              draftNewKey = 'A';
+              draftNewOpts = [
+                { key: 'A', text: '' },
+                { key: 'B', text: '' },
+                { key: 'C', text: '' },
+                { key: 'D', text: '' },
+              ];
+              addingNew = false;
+              await reloadQuestions();
+              draw();
+              modalRoot.querySelector(`[data-question-id="${res.id}"]`)?.scrollIntoView({ block: 'nearest' });
+            } catch (err) {
+              alert(err.message);
+              btn.disabled = false;
+            }
+          };
+        }
+
+        modalRoot.querySelectorAll('[data-edit-question]').forEach(btn => {
+          btn.onclick = () => {
+            const q = data.questions.find(item => Number(item.id) === Number(btn.dataset.editQuestion));
+            if (!q) return;
+            startEdit(q);
+            draw();
+            modalRoot.querySelector(`[data-question-id="${editingId}"]`)?.scrollIntoView({ block: 'nearest' });
+          };
+        });
+
+        modalRoot.querySelectorAll('[data-cancel-question]').forEach(btn => {
+          btn.onclick = () => { editingId = 0; draw(); };
+        });
+
+        if (editingId) {
+          const syncEditDraft = () => {
+            const box = modalRoot.querySelector(`[data-question-id="${editingId}"]`);
+            if (!box) return;
+            editTextBuffer = box.querySelector('.question-bank-text')?.value || '';
+            editKeyBuffer = box.querySelector('.question-bank-correct')?.value || 'A';
+            editExpBuffer = box.querySelector('.question-bank-explanation')?.value || '';
+            box.querySelectorAll('.question-bank-option').forEach((el, idx) => {
+              if (editOptsBuffer[idx]) editOptsBuffer[idx].text = el.value;
+            });
+          };
+          const addEditOpt = modalRoot.querySelector('[data-edit-add-opt]');
+          if (addEditOpt) {
+            addEditOpt.onclick = () => {
+              syncEditDraft();
+              if (editOptsBuffer.length < 6) {
+                editOptsBuffer.push({ key: OPT_LETTERS[editOptsBuffer.length], text: '', visual: '' });
+                draw();
+              }
+            };
+          }
+          modalRoot.querySelectorAll('[data-edit-del-opt]').forEach(b => {
+            b.onclick = () => {
+              syncEditDraft();
+              const idx = Number(b.dataset.editDelOpt);
+              if (editOptsBuffer.length > 2) {
+                editOptsBuffer.splice(idx, 1);
+                editOptsBuffer = editOptsBuffer.map((o, i) => ({ ...o, key: OPT_LETTERS[i] }));
+                if (!editOptsBuffer.some(o => o.key === editKeyBuffer)) editKeyBuffer = editOptsBuffer[0].key;
+                draw();
+              }
+            };
+          });
+        }
+
+        modalRoot.querySelectorAll('[data-save-question]').forEach(btn => {
+          btn.onclick = async () => {
+            const id = Number(btn.dataset.saveQuestion);
+            const box = btn.closest('.question-bank-item');
+            const options = editOptsBuffer.map(o => ({
+              key: o.key,
+              text: (box.querySelector(`[data-option-key="${o.key}"]`)?.value || '').trim(),
+              visual: o.visual || '',
+            }));
+            btn.disabled = true;
+            try {
+              await apiPost('admin_edit_question', {
+                exam_id: examId,
+                id,
+                question_text: box.querySelector('.question-bank-text').value.trim(),
+                options,
+                correct_key: box.querySelector('.question-bank-correct').value,
+                explanation: box.querySelector('.question-bank-explanation').value.trim(),
+              }, true);
+              hasMutated = true;
+              await reloadQuestions();
+              editingId = 0;
+              draw();
+              modalRoot.querySelector(`[data-question-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+            } catch (e) {
+              alert(e.message);
+              btn.disabled = false;
+            }
+          };
+        });
+
+        modalRoot.querySelectorAll('[data-delete-question]').forEach(btn => {
+          btn.onclick = async () => {
+            const id = Number(btn.dataset.deleteQuestion);
+            const qNum = btn.dataset.qNum || '';
+            if (!confirm(`Hapus Soal #${qNum} dari paket ini?\nNomor soal lainnya akan otomatis diurutkan ulang.`)) return;
+            btn.disabled = true;
+            try {
+              await apiPost('admin_delete_question', { exam_id: examId, id }, true);
+              hasMutated = true;
+              if (editingId === id) editingId = 0;
+              await reloadQuestions();
+              draw();
+            } catch (e) {
+              alert(e.message);
+              btn.disabled = false;
+            }
+          };
         });
       };
       draw();

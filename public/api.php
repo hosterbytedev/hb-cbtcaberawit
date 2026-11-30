@@ -259,6 +259,54 @@ function questionReviewRows(array $questions, array $answers): array {
     return $review;
 }
 
+function getExamContext(PDO $pdo, int $examId): ?array {
+    $st = $pdo->prepare("
+        SELECT e.id, e.title, e.subject, cl.name AS class_name
+        FROM exams e
+        JOIN classes cl ON e.class_id = cl.id
+        WHERE e.id = ?
+    ");
+    $st->execute([$examId]);
+    $row = $st->fetch();
+    return $row ?: null;
+}
+
+function freezeExamAttempts(PDO $pdo, int $examId): void {
+    $st = $pdo->prepare('SELECT * FROM questions WHERE exam_id = ? ORDER BY number, id');
+    $st->execute([$examId]);
+    $before = $st->fetchAll();
+    $pending = $pdo->prepare("SELECT id, answers_json FROM attempts WHERE exam_id = ? AND review_snapshot_json = ''");
+    $pending->execute([$examId]);
+    $freeze = $pdo->prepare('UPDATE attempts SET review_snapshot_json = ? WHERE id = ?');
+    foreach ($pending->fetchAll() as $a) {
+        $review = questionReviewRows($before, json_decode((string)$a['answers_json'], true) ?: []);
+        $freeze->execute([json_encode($review, JSON_UNESCAPED_UNICODE), $a['id']]);
+    }
+}
+
+function validateQuestionOptions($opts, string $correct): array {
+    if (!is_array($opts) || count($opts) < 2 || count($opts) > 6) {
+        jsonOut(['error' => 'Soal harus memiliki 2 sampai 6 pilihan jawaban'], 400);
+    }
+    $valid = [];
+    $cleanOpts = [];
+    foreach ($opts as $opt) {
+        if (!is_array($opt)) jsonOut(['error' => 'Format pilihan tidak valid'], 400);
+        $key = strtoupper(trim((string)($opt['key'] ?? '')));
+        $label = trim((string)($opt['text'] ?? ''));
+        $visual = sanitizeVisual((string)($opt['visual'] ?? ''));
+        if (!preg_match('/^[A-F]$/', $key) || isset($valid[$key]) || ($label === '' && $visual === '')) {
+            jsonOut(['error' => 'Huruf pilihan (A–F) harus unik dan isinya tidak boleh kosong'], 400);
+        }
+        $valid[$key] = true;
+        $cleanOpts[] = ['key' => $key, 'text' => $label, 'visual' => $visual];
+    }
+    if (!isset($valid[$correct])) {
+        jsonOut(['error' => 'Kunci jawaban harus sesuai salah satu pilihan'], 400);
+    }
+    return $cleanOpts;
+}
+
 try {
     $pdo = getDb($dbPath);
     $action = $_GET['action'] ?? '';
@@ -601,8 +649,10 @@ try {
         $pin = trim((string)($b['pin'] ?? ''));
         $stored = (string)($pdo->query("SELECT value FROM settings WHERE key = 'admin_pin_hash'")->fetchColumn() ?: '');
         if (!hash_equals($stored, hash('sha256', 'caberawit-pin:' . $pin))) {
+            logActivity($pdo, 'admin_login_fail', 'Admin', '', '', 'Panel Admin', 'Percobaan login gagal (PIN salah)');
             jsonOut(['error' => 'PIN Admin salah'], 403);
         }
+        logActivity($pdo, 'admin_login', 'Admin', '', '', 'Panel Admin', 'Masuk ke Panel Admin');
         jsonOut(['token' => issueAdminToken($appSecret)]);
     }
 
@@ -708,6 +758,8 @@ try {
                 $slots[] = ['pos' => $idx + 1, 'status' => $st];
             }
             $secAgo = max(0, (int)($r['seconds_ago'] ?? 0));
+            $rawStatus = (string)($r['live_status'] ?? 'active');
+            $isActiveNow = ($secAgo <= 90 && $rawStatus === 'active') || ($secAgo <= 30);
             $sessions[] = [
                 'draft_id' => (int)$r['id'],
                 'exam_id' => (int)$r['exam_id'],
@@ -728,8 +780,8 @@ try {
                 'device_info' => $r['device_info'] ?: '-',
                 'updated_at' => $r['updated_at'],
                 'seconds_ago' => $secAgo,
-                'live_status' => $r['live_status'] ?? 'paused',
-                'is_active_now' => (($r['live_status'] ?? 'paused') === 'active' && $secAgo <= 90),
+                'live_status' => $rawStatus,
+                'is_active_now' => $isActiveNow,
                 'slots' => $slots,
             ];
         }
@@ -756,6 +808,10 @@ try {
             $ins->execute([$classId, $nm, $avatars[crc32(strtolower($nm)) % count($avatars)]]);
             $added++;
         }
+        $clStmt = $pdo->prepare("SELECT name FROM classes WHERE id = ?");
+        $clStmt->execute([$classId]);
+        $clName = (string)($clStmt->fetchColumn() ?: '');
+        logActivity($pdo, 'admin_add_students', 'Admin', $clName, '', 'Kelola Siswa', "Menambah {$added} siswa baru");
         jsonOut(['ok' => true, 'added' => $added]);
     }
 
@@ -769,7 +825,8 @@ try {
         $examDate = trim((string)($b['exam_date'] ?? date('Y-m-d')));
         $category = trim((string)($b['category'] ?? 'Evaluasi Ngaji'));
         $desc = trim((string)($b['description'] ?? ''));
-        $defaultMode = in_array(($b['default_mode'] ?? 'practice'), ['cbt', 'practice'], true) ? $b['default_mode'] : 'practice';
+        $defaultModeRaw = (string)($b['default_mode'] ?? 'practice');
+        $defaultMode = in_array($defaultModeRaw, ['cbt', 'practice'], true) ? $defaultModeRaw : 'practice';
         if (!$classId || $title === '' || $subject === '') jsonOut(['error' => 'Kelas, judul, dan materi wajib diisi'], 400);
 
         $pdo->beginTransaction();
@@ -777,6 +834,7 @@ try {
         $ins->execute([$classId, $title, $subject, $examDate, $category, $desc, $defaultMode]);
         $examId = (int)$pdo->lastInsertId();
 
+        $qCount = 0;
         if (is_array($b['questions'] ?? null)) {
             $qIns = $pdo->prepare("INSERT INTO questions (exam_id, number, question_text, question_visual, options_json, correct_key, explanation) VALUES (?, ?, ?, ?, ?, ?, ?)");
             foreach ($b['questions'] as $idx => $q) {
@@ -794,20 +852,24 @@ try {
                     strtoupper(trim((string)($q['correct_key'] ?? 'A'))),
                     trim((string)($q['explanation'] ?? '')),
                 ]);
+                $qCount++;
             }
         }
         $pdo->commit();
+        $ctx = getExamContext($pdo, $examId);
+        logActivity($pdo, 'admin_create_exam', 'Admin', (string)($ctx['class_name'] ?? ''), $subject, $title, "Buat paket baru ({$qCount} soal)");
         jsonOut(['id' => $examId, 'ok' => true]);
     }
 
-    // Authenticated question review and scoped editor.
+    // Authenticated question review and scoped CRUD editor.
     if ($action === 'admin_exam_questions' && $method === 'GET') {
         requireAdmin($appSecret);
         $examId = (int)($_GET['exam_id'] ?? 0);
-        $exam = $pdo->prepare('SELECT id, title, subject FROM exams WHERE id = ?');
-        $exam->execute([$examId]);
-        $meta = $exam->fetch();
+        $meta = getExamContext($pdo, $examId);
         if (!$meta) jsonOut(['error' => 'Paket soal tidak ditemukan'], 404);
+        $dStmt = $pdo->prepare('SELECT COUNT(*) FROM drafts WHERE exam_id = ?');
+        $dStmt->execute([$examId]);
+        $meta['draft_count'] = (int)$dStmt->fetchColumn();
         $st = $pdo->prepare('SELECT id, number, question_text, question_visual, options_json, correct_key, explanation FROM questions WHERE exam_id = ? ORDER BY number, id');
         $st->execute([$examId]);
         $questions = $st->fetchAll();
@@ -816,7 +878,43 @@ try {
             unset($q['options_json']);
         }
         unset($q);
+        if (empty($_GET['silent'])) {
+            logActivity($pdo, 'admin_view_questions', 'Admin', (string)$meta['class_name'], (string)$meta['subject'], (string)$meta['title'], 'Melihat ' . count($questions) . ' soal paket');
+        }
         jsonOut(['exam' => $meta, 'questions' => $questions]);
+    }
+
+    if ($action === 'admin_add_question' && $method === 'POST') {
+        requireAdmin($appSecret);
+        $b = getJsonBody();
+        $examId = (int)($b['exam_id'] ?? 0);
+        $qText = trim((string)($b['question_text'] ?? ''));
+        $qVis = sanitizeVisual((string)($b['question_visual'] ?? ''));
+        $correct = strtoupper(trim((string)($b['correct_key'] ?? '')));
+        $explanation = trim((string)($b['explanation'] ?? ''));
+        if ($examId < 1 || $qText === '') {
+            jsonOut(['error' => 'Paket soal dan teks pertanyaan wajib diisi'], 400);
+        }
+        $cleanOpts = validateQuestionOptions($b['options'] ?? null, $correct);
+        $pdo->beginTransaction();
+        $meta = getExamContext($pdo, $examId);
+        if (!$meta) { $pdo->rollBack(); jsonOut(['error' => 'Paket soal tidak ditemukan'], 404); }
+        $st = $pdo->prepare('SELECT COUNT(*) FROM drafts WHERE exam_id = ?');
+        $st->execute([$examId]);
+        if ((int)$st->fetchColumn() > 0) {
+            $pdo->rollBack();
+            jsonOut(['error' => 'Masih ada pengerjaan tersimpan. Selesaikan atau reset draft paket sebelum menambah soal.'], 409);
+        }
+        freezeExamAttempts($pdo, $examId);
+        $maxStmt = $pdo->prepare('SELECT COALESCE(MAX(number), 0) FROM questions WHERE exam_id = ?');
+        $maxStmt->execute([$examId]);
+        $nextNum = (int)$maxStmt->fetchColumn() + 1;
+        $ins = $pdo->prepare('INSERT INTO questions (exam_id, number, question_text, question_visual, options_json, correct_key, explanation) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $ins->execute([$examId, $nextNum, $qText, $qVis, json_encode($cleanOpts, JSON_UNESCAPED_UNICODE), $correct, $explanation]);
+        $newId = (int)$pdo->lastInsertId();
+        $pdo->commit();
+        logActivity($pdo, 'admin_add_question', 'Admin', (string)$meta['class_name'], (string)$meta['subject'], (string)$meta['title'], "Tambah soal #{$nextNum} (Kunci: {$correct})");
+        jsonOut(['ok' => true, 'id' => $newId, 'number' => $nextNum]);
     }
 
     if ($action === 'admin_edit_question' && $method === 'POST') {
@@ -825,25 +923,13 @@ try {
         $examId = (int)($b['exam_id'] ?? 0);
         $id = (int)($b['id'] ?? 0);
         $qText = trim((string)($b['question_text'] ?? ''));
-        $opts = $b['options'] ?? null;
         $correct = strtoupper(trim((string)($b['correct_key'] ?? '')));
-        if ($examId < 1 || $id < 1 || $qText === '' || !is_array($opts) || count($opts) < 2 || count($opts) > 6) {
-            jsonOut(['error' => 'Soal dan 2 sampai 6 pilihan jawaban wajib diisi'], 400);
+        if ($examId < 1 || $id < 1 || $qText === '') {
+            jsonOut(['error' => 'Soal dan pilihan jawaban wajib diisi'], 400);
         }
-        $valid = []; $cleanOpts = [];
-        foreach ($opts as $opt) {
-            if (!is_array($opt)) jsonOut(['error' => 'Format pilihan tidak valid'], 400);
-            $key = strtoupper(trim((string)($opt['key'] ?? '')));
-            $label = trim((string)($opt['text'] ?? ''));
-            $visual = sanitizeVisual((string)($opt['visual'] ?? ''));
-            if (!preg_match('/^[A-F]$/', $key) || isset($valid[$key]) || ($label === '' && $visual === '')) {
-                jsonOut(['error' => 'Huruf pilihan harus unik dan isinya tidak boleh kosong'], 400);
-            }
-            $valid[$key] = true;
-            $cleanOpts[] = ['key' => $key, 'text' => $label, 'visual' => $visual];
-        }
-        if (!isset($valid[$correct])) jsonOut(['error' => 'Kunci harus sesuai salah satu pilihan'], 400);
-        $pdo->exec('BEGIN IMMEDIATE');
+        $cleanOpts = validateQuestionOptions($b['options'] ?? null, $correct);
+        $pdo->beginTransaction();
+        $meta = getExamContext($pdo, $examId);
         $st = $pdo->prepare('SELECT * FROM questions WHERE id = ? AND exam_id = ?');
         $st->execute([$id, $examId]);
         $old = $st->fetch();
@@ -851,20 +937,49 @@ try {
         $st = $pdo->prepare('SELECT COUNT(*) FROM drafts WHERE exam_id = ?');
         $st->execute([$examId]);
         if ((int)$st->fetchColumn() > 0) { $pdo->rollBack(); jsonOut(['error' => 'Masih ada pengerjaan tersimpan. Selesaikan atau reset draft paket sebelum edit soal.'], 409); }
-        $st = $pdo->prepare('SELECT * FROM questions WHERE exam_id = ? ORDER BY number, id');
-        $st->execute([$examId]);
-        $before = $st->fetchAll();
-        $pending = $pdo->prepare("SELECT id, answers_json FROM attempts WHERE exam_id = ? AND review_snapshot_json = ''");
-        $pending->execute([$examId]);
-        $freeze = $pdo->prepare('UPDATE attempts SET review_snapshot_json = ? WHERE id = ?');
-        foreach ($pending->fetchAll() as $a) {
-            $review = questionReviewRows($before, json_decode((string)$a['answers_json'], true) ?: []);
-            $freeze->execute([json_encode($review, JSON_UNESCAPED_UNICODE), $a['id']]);
-        }
+        freezeExamAttempts($pdo, $examId);
         $up = $pdo->prepare('UPDATE questions SET question_text = ?, options_json = ?, correct_key = ?, explanation = ? WHERE id = ? AND exam_id = ?');
         $up->execute([$qText, json_encode($cleanOpts, JSON_UNESCAPED_UNICODE), $correct, trim((string)($b['explanation'] ?? '')), $id, $examId]);
         $pdo->commit();
+        $keyNote = strtoupper((string)$old['correct_key']) === $correct ? "Kunci: {$correct}" : "Kunci: {$old['correct_key']} → {$correct}";
+        logActivity($pdo, 'admin_edit_question', 'Admin', (string)($meta['class_name'] ?? ''), (string)($meta['subject'] ?? ''), (string)($meta['title'] ?? "Paket #{$examId}"), "Edit soal #{$old['number']} ({$keyNote})");
         jsonOut(['ok' => true, 'id' => $id]);
+    }
+
+    if ($action === 'admin_delete_question' && $method === 'POST') {
+        requireAdmin($appSecret);
+        $b = getJsonBody();
+        $examId = (int)($b['exam_id'] ?? 0);
+        $id = (int)($b['id'] ?? 0);
+        if ($examId < 1 || $id < 1) {
+            jsonOut(['error' => 'Parameter soal tidak valid'], 400);
+        }
+        $pdo->beginTransaction();
+        $meta = getExamContext($pdo, $examId);
+        $st = $pdo->prepare('SELECT id, number, question_text FROM questions WHERE id = ? AND exam_id = ?');
+        $st->execute([$id, $examId]);
+        $old = $st->fetch();
+        if (!$old) { $pdo->rollBack(); jsonOut(['error' => 'Soal tidak ditemukan di paket ini'], 404); }
+        $st = $pdo->prepare('SELECT COUNT(*) FROM drafts WHERE exam_id = ?');
+        $st->execute([$examId]);
+        if ((int)$st->fetchColumn() > 0) {
+            $pdo->rollBack();
+            jsonOut(['error' => 'Masih ada pengerjaan tersimpan. Selesaikan atau reset draft paket sebelum menghapus soal.'], 409);
+        }
+        freezeExamAttempts($pdo, $examId);
+        $del = $pdo->prepare('DELETE FROM questions WHERE id = ? AND exam_id = ?');
+        $del->execute([$id, $examId]);
+        $remStmt = $pdo->prepare('SELECT id FROM questions WHERE exam_id = ? ORDER BY number ASC, id ASC');
+        $remStmt->execute([$examId]);
+        $remIds = $remStmt->fetchAll(PDO::FETCH_COLUMN);
+        $renum = $pdo->prepare('UPDATE questions SET number = ? WHERE id = ?');
+        foreach ($remIds as $idx => $qid) {
+            $renum->execute([$idx + 1, (int)$qid]);
+        }
+        $remaining = count($remIds);
+        $pdo->commit();
+        logActivity($pdo, 'admin_delete_question', 'Admin', (string)($meta['class_name'] ?? ''), (string)($meta['subject'] ?? ''), (string)($meta['title'] ?? "Paket #{$examId}"), "Hapus soal #{$old['number']} (sisa {$remaining} soal)");
+        jsonOut(['ok' => true, 'remaining' => $remaining]);
     }
 
     // 10. ADMIN RESET EXAM SCORES
@@ -873,11 +988,12 @@ try {
         $b = getJsonBody();
         $examId = (int)($b['exam_id'] ?? 0);
         if (!$examId) jsonOut(['error' => 'exam_id wajib diisi'], 400);
+        $ctx = getExamContext($pdo, $examId);
         $pdo->beginTransaction();
         $s1 = $pdo->prepare("DELETE FROM attempts WHERE exam_id = ?"); $s1->execute([$examId]);
         $s2 = $pdo->prepare("DELETE FROM drafts WHERE exam_id = ?"); $s2->execute([$examId]);
         $pdo->commit();
-        logActivity($pdo, 'admin_reset', 'Admin', '', '', "Paket #{$examId}", "Reset skor ({$s1->rowCount()} nilai, {$s2->rowCount()} draft)");
+        logActivity($pdo, 'admin_reset', 'Admin', (string)($ctx['class_name'] ?? ''), (string)($ctx['subject'] ?? ''), (string)($ctx['title'] ?? "Paket #{$examId}"), "Reset skor ({$s1->rowCount()} nilai, {$s2->rowCount()} draft)");
         jsonOut(['ok' => true, 'deleted_attempts' => $s1->rowCount(), 'deleted_drafts' => $s2->rowCount()]);
     }
 
@@ -889,7 +1005,47 @@ try {
         $id = (int)($b['id'] ?? 0);
         $allowed = ['exam' => 'exams', 'question' => 'questions', 'attempt' => 'attempts', 'student' => 'students', 'draft' => 'drafts'];
         if (!isset($allowed[$type]) || !$id) jsonOut(['error' => 'Parameter tidak valid'], 400);
+        $logStudent = 'Admin'; $logClass = ''; $logSubj = ''; $logTitle = ucfirst($type) . " #{$id}"; $logDetail = "Hapus {$type} #{$id}";
+        if ($type === 'exam') {
+            $ctx = getExamContext($pdo, $id);
+            if ($ctx) {
+                $logClass = (string)$ctx['class_name'];
+                $logSubj = (string)$ctx['subject'];
+                $logTitle = (string)$ctx['title'];
+                $logDetail = "Hapus paket soal ({$logSubj})";
+            }
+        } elseif ($type === 'attempt') {
+            $q = $pdo->prepare("SELECT a.score, s.name AS student_name, cl.name AS class_name, e.subject, e.title FROM attempts a JOIN students s ON a.student_id=s.id JOIN exams e ON a.exam_id=e.id JOIN classes cl ON e.class_id=cl.id WHERE a.id=?");
+            $q->execute([$id]);
+            if ($r = $q->fetch()) {
+                $logStudent = (string)$r['student_name'];
+                $logClass = (string)$r['class_name'];
+                $logSubj = (string)$r['subject'];
+                $logTitle = (string)$r['title'];
+                $logDetail = "Hapus riwayat nilai (Skor: {$r['score']})";
+            }
+        } elseif ($type === 'student') {
+            $q = $pdo->prepare("SELECT s.name AS student_name, cl.name AS class_name FROM students s JOIN classes cl ON s.class_id=cl.id WHERE s.id=?");
+            $q->execute([$id]);
+            if ($r = $q->fetch()) {
+                $logStudent = (string)$r['student_name'];
+                $logClass = (string)$r['class_name'];
+                $logTitle = 'Kelola Siswa';
+                $logDetail = "Hapus siswa {$r['student_name']}";
+            }
+        } elseif ($type === 'draft') {
+            $q = $pdo->prepare("SELECT s.name AS student_name, cl.name AS class_name, e.subject, e.title FROM drafts d JOIN students s ON d.student_id=s.id JOIN exams e ON d.exam_id=e.id JOIN classes cl ON e.class_id=cl.id WHERE d.id=?");
+            $q->execute([$id]);
+            if ($r = $q->fetch()) {
+                $logStudent = (string)$r['student_name'];
+                $logClass = (string)$r['class_name'];
+                $logSubj = (string)$r['subject'];
+                $logTitle = (string)$r['title'];
+                $logDetail = "Hapus draft pengerjaan";
+            }
+        }
         $pdo->prepare("DELETE FROM {$allowed[$type]} WHERE id = ?")->execute([$id]);
+        logActivity($pdo, 'admin_delete', $logStudent, $logClass, $logSubj, $logTitle, $logDetail);
         jsonOut(['ok' => true]);
     }
 
@@ -910,6 +1066,7 @@ try {
         $newPin = trim((string)($b['new_pin'] ?? ''));
         if (!preg_match('/^\d{4,8}$/', $newPin)) jsonOut(['error' => 'PIN baru harus 4 sampai 8 digit angka'], 400);
         $pdo->prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_pin_hash', ?)")->execute([hash('sha256', 'caberawit-pin:' . $newPin)]);
+        logActivity($pdo, 'admin_change_pin', 'Admin', '', '', 'Pengaturan PIN', 'Mengubah PIN Panel Admin');
         jsonOut(['ok' => true]);
     }
 

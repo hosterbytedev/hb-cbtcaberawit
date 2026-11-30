@@ -9,6 +9,23 @@ Format mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/) dan
 
 ---
 
+## [v1.1.0] - 2026-11-30
+
+### Ditambahkan
+- **Tampilan Bank Soal Compact & Responsif (Tab `📚 Paket` → `📖 Lihat Soal`)**:
+  - Header modal *sticky* lengkap dengan nama kelas/paket, jumlah soal, kotak **Cari nomor atau kata soal**, dan tombol **`➕ Tambah Soal`**.
+  - Grid pilihan jawaban **2 kolom di laptop/tablet** dan **1 kolom compact di HP**, disertai badge nomor soal (`#1`), badge kunci hijau (`Kunci: X`), gambar/SVG terukur, dan ringkasan pembahasan.
+- **CRUD Soal Per Biji (`admin_add_question`, `admin_edit_question`, `admin_delete_question`)**:
+  - Bisa tambah, edit, maupun hapus 1 soal langsung dari modal tanpa harus membuat ulang paket.
+  - Mendukung 2 sampai 6 pilihan jawaban (`A–F`), penomoran ulang otomatis `1..N` saat soal dihapus, serta banner peringatan & blokir aman (`HTTP 409`) jika masih ada draft pengerjaan santri yang aktif.
+  - Otomatis melakukan *freeze* `review_snapshot_json` pada riwayat nilai yang sudah masuk sebelum soal/kunci diubah.
+- **Audit Log Aktivitas Lengkap (`activity_logs`)**:
+  - Seluruh aksi Panel Admin kini tercatat rapi lengkap dengan waktu WIB, IP, perangkat, kelas, materi, dan detail (`admin_login`, `admin_login_fail`, `admin_view_questions`, `admin_add_question`, `admin_edit_question`, `admin_delete_question`, `admin_create_exam`, `admin_add_students`, `admin_delete`, `admin_reset`, `admin_setting`, `admin_change_pin`).
+
+### Diperbaiki
+- **Transaksi PDO PHP 8.3 pada Editor Soal**: Mengganti `BEGIN IMMEDIATE` mentah menjadi `$pdo->beginTransaction()` agar tidak memicu error `There is no active transaction` saat menyimpan/rollback perubahan soal.
+- **Toleransi Status Aktif Live Monitor (`admin_live`)**: Menyamakan aturan deteksi aktif (≤ 90 detik saat `active`, serta *grace period* 30 detik untuk fluktuasi *visibility* HP) dengan CBT-3R (`v=20261130-02`).
+
 ## [v1.0.0] - 2026-11-30
 
 ### Ditambahkan
